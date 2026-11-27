@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  loginWithEmail, registerWithEmail, refreshSession, logoutRequest, matchDevLogin,
+  loginWithEmail, registerWithEmail, refreshSession, logoutRequest, matchDevLogin, reportLogin,
   type AuthUser, type Session,
 } from '../lib/authApi'
 import { useUser } from './UserContext'
@@ -69,13 +69,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (dev) {
       sessionStorage.setItem(DEV_SESSION_KEY, JSON.stringify({ identifier: identifier.trim() }))
       apply({ accessToken: '', user: dev })
+      reportLogin(dev.email)
       return
     }
-    apply(await loginWithEmail(identifier.trim(), password))
+    const session = await loginWithEmail(identifier.trim(), password)
+    apply(session)
+    reportLogin(session.user.email)
   }, [apply])
 
   const register = useCallback(async (email: string, password: string) => {
-    apply(await registerWithEmail(email.trim(), password))
+    const session = await registerWithEmail(email.trim(), password)
+    apply(session)
+    reportLogin(session.user.email)
   }, [apply])
 
   const logout = useCallback(async () => {

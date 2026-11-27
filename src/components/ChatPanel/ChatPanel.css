@@ -1,0 +1,33 @@
+.chat-panel {
+  position: absolute; top: 12px; right: 12px; bottom: 96px; width: min(340px, calc(100vw - 24px));
+  display: flex; flex-direction: column; z-index: 60;
+  background: var(--bg-card); border: 1px solid var(--border-default);
+  border-radius: var(--r-xl); box-shadow: var(--shadow-lg); backdrop-filter: blur(24px);
+  animation: fadeInScale 0.2s both;
+}
+.chat-panel__header { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 6px; }
+.chat-panel__header h3 { font-family: var(--font-display); font-size: 16px; }
+.chat-panel__close { color: var(--text-muted); display: flex; }
+.chat-panel__close:hover { color: var(--text-primary); }
+.chat-panel__note { display: flex; align-items: center; gap: 5px; padding: 0 16px 8px; font-size: 11px; color: var(--accent); }
+.chat-panel__list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 8px 16px; }
+.chat-panel__empty { color: var(--text-muted); font-size: 13px; text-align: center; margin-top: 24px; }
+.chat-msg { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; max-width: 85%; }
+.chat-msg--mine { align-self: flex-end; align-items: flex-end; }
+.chat-msg__meta { font-size: 11px; color: var(--text-muted); }
+.chat-msg__text {
+  padding: 8px 12px; border-radius: var(--r-lg); font-size: 14px; line-height: 1.4;
+  background: var(--bg-elevated); color: var(--text-primary); overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.chat-msg--mine .chat-msg__text { background: var(--accent); color: var(--bg-void); }
+.chat-panel__form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border-subtle); }
+.chat-panel__input {
+  flex: 1; min-width: 0; padding: 10px 14px; border-radius: var(--r-full); font-size: 14px;
+  background: var(--bg-elevated); border: 1px solid var(--border-default); color: var(--text-primary);
+}
+.chat-panel__input:focus { border-color: var(--accent); }
+.chat-panel__send {
+  width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--accent); color: var(--bg-void);
+}
+.chat-panel__send:disabled { opacity: 0.4; }

@@ -38,6 +38,8 @@ Planned changes (not yet in backend): `/api/v1` prefix, `Authorization: Bearer <
 | S→C | `consumer-created` | `consumerId, producerId, kind, rtpParameters` | Match by `producerId` (several consumes can be in flight) |
 | C→S | `media-state` | `micOn, camOn` | Send after producing and on every toggle |
 | S→C | `peer-media-state` | `peerId, micOn, camOn` | Drives the remote tiles' muted / camera-off indicators |
+| C→S | `chat-message` | `ciphertext` | `base64(IV‖AES-GCM(roomKey, text))`, ≤ 8192 chars |
+| S→C | `chat-received` | `fromPeerId, ciphertext` | Decrypt with the room key |
 | C→S | `key-exchange` | `targetPeerId, encryptedRoomKey` | Relayed opaquely, ≤ 1024 chars |
 | S→C | `key-exchange-received` | `fromPeerId, encryptedRoomKey` | Unwrap with the sender's public key from your own peer list |
 | S→C | `peer-left` | `peerId` | |

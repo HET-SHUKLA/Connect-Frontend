@@ -10,7 +10,7 @@ Differences between the project report (target) and this repo's code, plus known
 | G2 | HTTP client | Axios | `fetch` | Keep `fetch` (no need for Axios) — fix the report wording, or add a thin `api/` module |
 | G3 | Realtime client | Socket.IO client | Socket.IO client (`lib/socket.ts`) — done | Rename events to colon style together with the backend |
 | G4 | Architecture | `useMediasoup()` facade hook | Logic inline in `MeetingPage` (~600 lines) + `lib/mediasoupClient.ts` | Refactor feature |
-| G5 | Chat | In-call chat panel | Not present | FR-CHAT-01 |
+| G5 | Chat | In-call chat panel | **Done**: `ChatPanel`, encrypted with the room key; no history for late joiners, not persisted | FR-CHAT-01 |
 | G6 | Screen share | UC-08 | Not present | FR-MEDIA-04 |
 | G7 | Host controls | Mute/remove/end | Not present | FR-ROOM-04/05 |
 | G8 | Room password | Password-protected rooms | Not present | FR-ROOM-02 |

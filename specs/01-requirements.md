@@ -33,7 +33,7 @@ Status as of 2026-11-01, verified against the code. Source: project report §2.4
 | FR-MEDIA-03 | Independent mic/camera toggles | Implemented | |
 | FR-MEDIA-04 | Screen sharing | Planned | UC-08 |
 | FR-MEDIA-07 | Audio/video device selection | Implemented | `DeviceSelector` |
-| FR-CHAT-01 | In-call text chat panel | Planned | |
+| FR-CHAT-01 | In-call text chat panel | Implemented | E2EE with the room key; no history for late joiners | |
 | FR-E2EE-01 | Frames encrypted before leaving the browser | Implemented | AES-GCM via Insertable Streams, fail closed, codec header kept clear — see `03-e2ee.md` |
 | FR-E2EE-02 | Room key exchanged without the server seeing it | Implemented (MITM caveat) | ECDH P-256, push-based; server-relayed public keys are verified manually through the security code |
 

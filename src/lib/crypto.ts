@@ -47,3 +47,24 @@ export async function decryptPacket(key: CryptoKey, data: ArrayBuffer): Promise<
     const ciphertext = data.slice(IV_LENGTH)
     return crypto.subtle.decrypt({ name: KEY_ALGORITHM, iv }, key, ciphertext)
 }
+// ─── Chat text ────────────────────────────────────────────────────────────
+// Same room key and AES-GCM as the media frames: base64( IV(12) | ciphertext+tag ).
+// The server only ever relays this string.
+export async function encryptText(key: CryptoKey, text: string): Promise<string> {
+    const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH))
+    const data = new Uint8Array(await crypto.subtle.encrypt(
+        { name: KEY_ALGORITHM, iv }, key, new TextEncoder().encode(text)
+    ))
+    const out = new Uint8Array(IV_LENGTH + data.length)
+    out.set(iv, 0)
+    out.set(data, IV_LENGTH)
+    return btoa(String.fromCharCode(...out))
+}
+
+export async function decryptText(key: CryptoKey, encoded: string): Promise<string> {
+    const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
+    const plain = await crypto.subtle.decrypt(
+        { name: KEY_ALGORITHM, iv: bytes.slice(0, IV_LENGTH) }, key, bytes.slice(IV_LENGTH)
+    )
+    return new TextDecoder().decode(plain)
+}

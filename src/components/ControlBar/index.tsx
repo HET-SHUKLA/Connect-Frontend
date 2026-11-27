@@ -1,4 +1,4 @@
-import { Mic, MicOff, Video, VideoOff, Users, PhoneOff, Shield, Copy, Check, Link, Settings } from 'lucide-react'
+import { Mic, MicOff, Video, VideoOff, Users, PhoneOff, Shield, Copy, Check, Link, Settings, MessageSquare } from 'lucide-react'
 import { useState } from 'react'
 import './ControlBar.css'
 
@@ -8,16 +8,18 @@ interface ControlBarProps {
   e2eeActive: boolean
   roomId: string
   participantCount: number
+  chatUnread: number
   onToggleMic: () => void
   onToggleCam: () => void
   onToggleParticipants: () => void
   onToggleSettings: () => void
+  onToggleChat: () => void
   onLeave: () => void
 }
 
 export default function ControlBar({
-  micOn, camOn, e2eeActive, roomId, participantCount,
-  onToggleMic, onToggleCam, onToggleParticipants, onToggleSettings, onLeave
+  micOn, camOn, e2eeActive, roomId, participantCount, chatUnread,
+  onToggleMic, onToggleCam, onToggleParticipants, onToggleSettings, onToggleChat, onLeave
 }: ControlBarProps) {
   const [copiedCode, setCopiedCode] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
@@ -64,6 +66,9 @@ export default function ControlBar({
         <CtrlBtn active={false} onClick={onToggleParticipants}
           icon={<Users size={20}/>} label="People"
           badge={participantCount > 0 ? participantCount : undefined} />
+        <CtrlBtn active={false} onClick={onToggleChat}
+          icon={<MessageSquare size={20}/>} label="Chat"
+          badge={chatUnread > 0 ? chatUnread : undefined} />
         <CtrlBtn active={false} onClick={onToggleSettings}
           icon={<Settings size={20}/>} label="Settings" />
         <div className="control-bar__divider" />

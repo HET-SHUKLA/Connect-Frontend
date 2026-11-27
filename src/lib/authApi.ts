@@ -1,4 +1,4 @@
-import { AUTH_API_URL } from './config'
+import { API_URL, AUTH_API_URL } from './config'
 
 export interface AuthUser {
   id: string
@@ -127,4 +127,13 @@ export function refreshSession(): Promise<Session> {
 
 export async function logoutRequest(): Promise<void> {
   await request<unknown>('/auth/logout', { method: 'DELETE' })
+}
+
+// Tells the backend a login happened so it appears in Grafana (informational, fire-and-forget)
+export function reportLogin(user: string) {
+  fetch(`${API_URL}/audit/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user }),
+  }).catch(() => { /* telemetry only */ })
 }

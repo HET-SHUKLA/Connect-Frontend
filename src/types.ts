@@ -117,6 +117,18 @@ export type KeyExchangeMessage = {
     encryptedRoomKey: string
 }
 
+// Chat text is encrypted in the browser with the room key; the server relays it blindly
+export type ChatMessage = {
+    type: "chat-message";
+    ciphertext: string
+}
+
+export type ChatReceived = {
+    type: "chat-received";
+    fromPeerId: string;
+    ciphertext: string
+}
+
 export type JoinErrorMessage = {
     type: "join-error";
     reason: string
@@ -136,6 +148,7 @@ export type ClientMessage =
     | Produce
     | Consume
     | KeyExchangeMessage
+    | ChatMessage
     | MediaStateMessage;
 
 // Messages that flow SERVER → CLIENT  
@@ -150,4 +163,5 @@ export type ServerMessage =
     | PeerMediaState
     | RouterRtpCapabilitiesMessage
     | KeyExchangeReceived
+    | ChatReceived
     | JoinErrorMessage;

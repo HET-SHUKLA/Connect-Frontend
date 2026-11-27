@@ -15,13 +15,14 @@ import {
   importPublicKey, deriveSharedKey,
   encryptRoomKey, decryptRoomKey,
 } from '../../lib/keyExchange'
-import { generateRoomKey, keyFingerprint } from '../../lib/crypto'
+import { generateRoomKey, keyFingerprint, encryptText, decryptText } from '../../lib/crypto'
 import type { PeerInfo } from '../../types'
 
 import ControlBar from '../../components/ControlBar'
 import VideoTile from '../../components/VideoTile'
 import LocalVideo from '../../components/LocalVideo'
 import DeviceSelector, { type DeviceChoices } from '../../components/DeviceSelector'
+import ChatPanel, { type ChatLine } from '../../components/ChatPanel'
 import ParticipantsPanel, { type Participant } from '../../components/ParticipantsPanel'
 import Toast, { useToasts } from '../../components/Toast'
 import './MeetingPage.css'
@@ -78,6 +79,10 @@ export default function MeetingPage() {
   const [securityCode, setSecurityCode] = useState('')
   const [showParticipants, setShowParticipants] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showChat, setShowChat] = useState(false)
+  const showChatRef = useRef(false)
+  const [chatMessages, setChatMessages] = useState<ChatLine[]>([])
+  const [chatUnread, setChatUnread] = useState(0)
   const [deviceChoices, setDeviceChoices] = useState<DeviceChoices>({
     audioInput: '', videoInput: '', audioOutput: 'default',
   })
@@ -285,6 +290,7 @@ export default function MeetingPage() {
         peersRef.current.set(msg.peerId, { ...peer, micOn: msg.micOn, camOn: msg.camOn })
         syncPeers()
       })
+      on('chat-received', (msg) => { void handleChat(msg.fromPeerId, msg.ciphertext) })
       on('key-exchange-received', (msg) => { void handleKeyExchange(msg.fromPeerId, msg.encryptedRoomKey) })
 
       // Create waitFor promises BEFORE sending join-room.
@@ -420,6 +426,34 @@ export default function MeetingPage() {
       return
     }
     await consumeFrom(producerId, peerId)
+  }
+
+  // ── Chat (encrypted with the room key; the server only sees ciphertext) ──
+  async function handleChat(fromPeerId: string, ciphertext: string) {
+    const key = roomKey.current
+    if (!key) return
+    try {
+      const text = await decryptText(key, ciphertext)
+      const from = peersRef.current.get(fromPeerId)?.name ?? 'Someone'
+      setChatMessages(prev => [...prev, { id: crypto.randomUUID(), from, text, mine: false, time: Date.now() }])
+      if (!showChatRef.current) setChatUnread(n => n + 1)
+    } catch {
+      addToast('Received a chat message that could not be decrypted', 'error')
+    }
+  }
+
+  async function handleSendChat(text: string) {
+    const key = roomKey.current
+    if (!key) return
+    send({ type: 'chat-message', ciphertext: await encryptText(key, text) })
+    setChatMessages(prev => [...prev, { id: crypto.randomUUID(), from: name || 'You', text, mine: true, time: Date.now() }])
+  }
+
+  function handleToggleChat() {
+    const next = !showChat
+    showChatRef.current = next
+    setShowChat(next)
+    if (next) { setChatUnread(0); setShowParticipants(false) }
   }
 
   // ── Controls ─────────────────────────────────────────────────────
@@ -621,10 +655,12 @@ export default function MeetingPage() {
         e2eeActive={e2eeActive}
         roomId={roomId!}
         participantCount={participants.length}
+        chatUnread={chatUnread}
         onToggleMic={handleToggleMic}
         onToggleCam={handleToggleCam}
         onToggleParticipants={() => setShowParticipants(v => !v)}
         onToggleSettings={() => setShowSettings(v => !v)}
+        onToggleChat={handleToggleChat}
         onLeave={handleLeave}
       />
 
@@ -635,6 +671,10 @@ export default function MeetingPage() {
           e2eeActive={e2eeActive}
           securityCode={securityCode}
         />
+      )}
+
+      {showChat && (
+        <ChatPanel messages={chatMessages} onSend={handleSendChat} onClose={handleToggleChat} />
       )}
 
       {showSettings && (

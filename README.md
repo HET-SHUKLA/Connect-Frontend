@@ -15,10 +15,11 @@ Part of the Connect system:
 - **Login first**: email + password sign-in / registration against Authentication-Service, silent session refresh, protected routes. For testing, any username containing `admin` whose password equals the username (`admin`/`admin`, `admin2`/`admin2`, …) signs in locally with **no request to the auth service** (dev builds only).
 - Create a meeting or join with a 6-character code; share `/room/ABCDEF` links.
 - Lobby with camera/microphone preview; in a call: mic/camera/speaker selection (Settings), real participant names, live mute / camera-off indicators, self-view picture-in-picture, join/leave toasts.
+- **Encrypted text chat** (same room key as the media; the server relays ciphertext only), with an unread badge.
 - Per-room E2EE of audio/video frames (AES-GCM, fail-closed worker) with ECDH-based room-key exchange and a **security code** to verify the key with other participants.
 - Works from a phone on the same WiFi (HTTPS dev server + same-origin proxy).
 
-**Not built yet:** room passwords, host controls, text chat, screen sharing, Google sign-in, email-verification UI, room-key rotation. See the roadmap in [specs/gap-analysis.md](./specs/gap-analysis.md).
+**Not built yet:** room passwords, host controls, screen sharing, Google sign-in, email-verification UI, room-key rotation. See the roadmap in [specs/gap-analysis.md](./specs/gap-analysis.md).
 
 ## Tech stack
 
