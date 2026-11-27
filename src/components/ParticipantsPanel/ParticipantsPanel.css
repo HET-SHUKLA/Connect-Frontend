@@ -83,6 +83,25 @@
   font-weight: 500;
 }
 
+.pp-code {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 16px 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--border, rgba(255,255,255,0.1));
+  border-radius: var(--r-md);
+  font-size: 11px;
+  color: var(--text-secondary, #9ca3af);
+}
+
+.pp-code__value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+  color: var(--text-primary, #fff);
+}
+
 /* List */
 .pp-list {
   flex: 1;

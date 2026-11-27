@@ -11,5 +11,5 @@ applyTo: ["src/**", "public/**"]
 - On leave/unmount stop all media tracks and close transports, consumers and the socket.
 - Never log, persist, or send to the server any room key or private key. The UI may only show "encrypted" when the worker holds a key. `public/e2eeWorker.js` is plain JS loaded as a classic worker: no imports, no TypeScript.
 - Keep access tokens in memory only; never `localStorage`/`sessionStorage`.
-- Backend location comes from `VITE_BACKEND_HOST` (`host:port`, no scheme). Add new `VITE_*` vars to `.env.example` and the README; they are public, never put secrets in them.
+- Backend and auth locations are same-origin by default (`src/lib/config.ts`, Vite dev proxy). Override with `VITE_BACKEND_URL` / `VITE_AUTH_URL`; never hard-code hosts or `http://` URLs in components. Add new `VITE_*` vars to `.env.example` and the README; they are public, never put secrets in them.
 - Verify with `npm run build` and `npm run lint`; there are no automated tests yet.

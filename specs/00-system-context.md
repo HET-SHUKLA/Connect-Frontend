@@ -4,7 +4,7 @@ Connect is made of three independent repositories. **This file is deliberately d
 
 ## This repo
 
-**Connect-Frontend** — React SPA: UI, WebRTC client (mediasoup-client), client-side E2EE (frame encryption + room-key exchange). It consumes Connect-Backend's REST/WebSocket contract (mirrored in `src/types.ts`, see [04-backend-contract.md](./04-backend-contract.md)) and, once integrated, Authentication-Service's REST API (see [05-auth-integration.md](./05-auth-integration.md)).
+**Connect-Frontend** — React SPA: UI, WebRTC client (mediasoup-client), client-side E2EE (frame encryption + room-key exchange). It consumes Connect-Backend's REST/Socket.IO contract (mirrored in `src/types.ts`, see [04-backend-contract.md](./04-backend-contract.md)) and Authentication-Service's REST API for login (see [05-auth-integration.md](./05-auth-integration.md)).
 
 ## Vision and problem
 
@@ -21,7 +21,7 @@ Target users: privacy-sensitive groups (legal, healthcare, journalism, small org
 | Repo | Role | Stack | Owns |
 |---|---|---|---|
 | `Authentication-Service` | Identity: register/login/Google, JWT, refresh sessions, email verification | Fastify 5, Prisma 7, PostgreSQL 16, Redis, BullMQ, AWS SES | REST `/api/v1/auth`, `/user`, JWT format, `users/sessions/verification_tokens` schema |
-| `Connect-Backend` | Rooms, WebSocket signaling, mediasoup SFU, TURN credentials | Node 20+, Express 5, `ws`, mediasoup 3, Zod | REST `/api` (rooms, keys, ICE servers), WebSocket message vocabulary |
+| `Connect-Backend` | Rooms, Socket.IO signaling, mediasoup SFU, TURN credentials | Node 20+, Express 5, Socket.IO 4, mediasoup 3, Zod | REST `/api` (rooms, ICE servers), Socket.IO event vocabulary |
 | `Connect-Frontend` | React SPA: UI, WebRTC, E2EE | React 19, Vite 8, TypeScript, mediasoup-client | UI, client-side E2EE (frame encryption, key exchange) |
 
 Planned runtime wiring: Browser → (Nginx) → Authentication-Service for login/refresh; Browser → Connect-Backend with the access token for room create/join; Connect-Backend validates the JWT; media goes browser ⇄ mediasoup over SRTP/UDP (frame-encrypted) with Coturn for NAT traversal.
@@ -44,7 +44,7 @@ UC-01 Register/Login · UC-02 Create room · UC-03 Share room link · UC-04 Mana
 
 1. Client signs up/logs in at Authentication-Service → access JWT (+ refresh token; refresh when expired).
 2. Client calls Connect-Backend with the JWT → backend validates it → room info.
-3. Client opens the WebSocket; backend creates/gets the mediasoup Router and returns RTP capabilities.
+3. Client opens the Socket.IO connection and joins; backend creates/gets the mediasoup Router and returns RTP capabilities.
 4. Client requests send/recv transports, performs the DTLS handshake with mediasoup.
 5. Client produces audio/video; the backend creates Producers; other clients consume via Consumers (encrypted RTP).
 

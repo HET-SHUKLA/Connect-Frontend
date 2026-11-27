@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 
 interface UserContextType {
   name: string
@@ -12,14 +12,16 @@ export function UserProvider({ children }: { children: ReactNode }) {
     () => localStorage.getItem('connect_user_name') ?? ''
   )
 
-  function setName(n: string) {
+  const setName = useCallback((n: string) => {
     const trimmed = n.trim()
     localStorage.setItem('connect_user_name', trimmed)
     setNameState(trimmed)
-  }
+  }, [])
+
+  const value = useMemo(() => ({ name, setName }), [name, setName])
 
   return (
-    <UserContext.Provider value={{ name, setName }}>
+    <UserContext.Provider value={value}>
       {children}
     </UserContext.Provider>
   )

@@ -13,6 +13,8 @@ interface ParticipantsPanelProps {
   participants: Participant[]
   onClose: () => void
   e2eeActive: boolean
+  /** Room-key fingerprint; identical codes on every device mean nobody swapped the key */
+  securityCode?: string
 }
 
 function getInitials(name: string) {
@@ -28,7 +30,7 @@ function getAvatarColor(name: string) {
   return AVATAR_COLORS[Math.abs(h) % AVATAR_COLORS.length]
 }
 
-export default function ParticipantsPanel({ participants, onClose, e2eeActive }: ParticipantsPanelProps) {
+export default function ParticipantsPanel({ participants, onClose, e2eeActive, securityCode }: ParticipantsPanelProps) {
   return (
     <div className="pp-overlay" onClick={onClose}>
       <div className="pp-panel" onClick={e => e.stopPropagation()}>
@@ -48,6 +50,12 @@ export default function ParticipantsPanel({ participants, onClose, e2eeActive }:
           <div className="pp-e2ee">
             <Shield size={13} />
             <span>All communications are end-to-end encrypted</span>
+          </div>
+        )}
+        {e2eeActive && securityCode && (
+          <div className="pp-code">
+            <span className="pp-code__label">Security code — everyone should see the same</span>
+            <code className="pp-code__value">{securityCode}</code>
           </div>
         )}
 

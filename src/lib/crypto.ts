@@ -13,6 +13,17 @@ export async function exportKey(key: CryptoKey): Promise<ArrayBuffer> {
     return crypto.subtle.exportKey("raw", key)
 }
 
+/**
+ * Short code derived from the room key. Participants compare it out of band
+ * (e.g. read it aloud): matching codes prove nobody, including the server,
+ * swapped the key during the exchange.
+ */
+export async function keyFingerprint(key: CryptoKey): Promise<string> {
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await exportKey(key)))
+    const hex = Array.from(digest.slice(0, 8), b => b.toString(16).padStart(2, "0")).join("").toUpperCase()
+    return hex.match(/.{4}/g)!.join(" ")
+}
+
 export async function importRoomKey(rawKey: ArrayBuffer): Promise<CryptoKey> {
     return crypto.subtle.importKey(
         "raw", rawKey,

@@ -1,5 +1,5 @@
 import { Device } from "mediasoup-client"
-import type { Transport, Consumer, Producer, ProducerOptions, AppData } from "mediasoup-client/types"
+import type { Transport, Consumer, Producer } from "mediasoup-client/types"
 import type { TransportCreatedMessage } from "../types"
 import { exportKey } from "./crypto"
 
@@ -8,13 +8,52 @@ let sendTransport: Transport | null = null
 let recvTransport: Transport | null = null
 let e2eeWorker: Worker | null = null
 
-const producers: Map<string, any> = new Map()
+const producers: Map<string, Producer> = new Map()
 
-// ─── E2EE ─────────────────────────────────────────────────────────────────
-export function initE2eeWorker(roomKey: CryptoKey) {
-    e2eeWorker = new Worker("/e2eeWorker.js")
-    exportKey(roomKey).then(rawKey => {
-        e2eeWorker!.postMessage({ type: "set-key", rawKey }, [rawKey])
+// ─── E2EE support detection ───────────────────────────────────────────────
+// Standard API (Chrome 141+, Safari, Firefox) or the older Chrome API.
+const hasScriptTransform = typeof (globalThis as any).RTCRtpScriptTransform !== "undefined"
+const hasLegacyStreams = typeof RTCRtpSender !== "undefined"
+    && "createEncodedStreams" in RTCRtpSender.prototype
+
+export function isE2eeSupported(): boolean {
+    return typeof crypto !== "undefined" && !!crypto.subtle && (hasScriptTransform || hasLegacyStreams)
+}
+
+// ─── E2EE worker ──────────────────────────────────────────────────────────
+export interface E2eeWorkerEvent {
+    operation: "encrypt" | "decrypt"
+    reason: string
+    count: number
+}
+
+let e2eeListener: ((e: E2eeWorkerEvent) => void) | null = null
+
+/** Be told when the worker drops frames (no key, bad key, tampering). */
+export function onE2eeEvent(cb: ((e: E2eeWorkerEvent) => void) | null) {
+    e2eeListener = cb
+}
+
+/**
+ * Start the frame-encryption worker and resolve once it holds the room key.
+ * Nothing may be produced or consumed before this resolves.
+ */
+export function initE2eeWorker(roomKey: CryptoKey): Promise<void> {
+    e2eeWorker?.terminate()
+    const worker = new Worker(`${import.meta.env.BASE_URL}e2eeWorker.js`)
+    e2eeWorker = worker
+
+    return new Promise<void>((resolve, reject) => {
+        worker.onerror = () => reject(new Error("Encryption worker failed to start"))
+        worker.onmessage = (event: MessageEvent) => {
+            const msg = event.data
+            if (msg.type === "key-ready") resolve()
+            else if (msg.type === "key-error") reject(new Error("Encryption key was rejected"))
+            else if (msg.type === "frame-dropped") e2eeListener?.(msg)
+        }
+        exportKey(roomKey)
+            .then(rawKey => worker.postMessage({ type: "set-key", rawKey }, [rawKey]))
+            .catch(reject)
     })
 }
 
@@ -39,48 +78,53 @@ export async function replaceTrack(kind: "audio" | "video", newTrack: MediaStrea
 }
 
 // ─── Transforms ───────────────────────────────────────────────────────────
-function attachSenderTransform(sender: RTCRtpSender) {
-    if (!e2eeWorker) return
-    try {
-        // @ts-ignore
-        sender.transform = new RTCRtpScriptTransform(e2eeWorker, { operation: "encrypt" })
-    } catch (e) {
-        console.warn("[E2EE] attachSenderTransform:", e)
-    }
-}
+// Called by mediasoup-client right after the sender/receiver is created and
+// before negotiation, so no frame can leave or arrive un-transformed.
+// Throwing makes produce()/consume() fail: no E2EE ⇒ no media (fail closed).
+function attachTransform(endpoint: RTCRtpSender | RTCRtpReceiver, operation: "encrypt" | "decrypt") {
+    if (!e2eeWorker) throw new Error("E2EE worker is not running")
 
-function attachReceiverTransform(receiver: RTCRtpReceiver) {
-    if (!e2eeWorker) return
-    try {
-        // @ts-ignore
-        receiver.transform = new RTCRtpScriptTransform(e2eeWorker, { operation: "decrypt" })
-    } catch (e) {
-        console.warn("[E2EE] attachReceiverTransform:", e)
+    if (hasScriptTransform) {
+        const Transform = (globalThis as any).RTCRtpScriptTransform
+        ;(endpoint as any).transform = new Transform(e2eeWorker, { operation })
+    } else if (hasLegacyStreams) {
+        const { readable, writable } = (endpoint as any).createEncodedStreams()
+        e2eeWorker.postMessage({ type: "legacy-streams", operation, readable, writable }, [readable, writable])
+    } else {
+        throw new Error("This browser cannot encrypt media end-to-end")
     }
 }
 
 // ─── waitFor ──────────────────────────────────────────────────────────────
-type Resolver = (msg: any) => void
+type Resolver = { match?: (msg: any) => boolean; resolve: (msg: any) => void }
 const resolvers: Map<string, Resolver[]> = new Map()
 
 export function resolveMessage(type: string, msg: any) {
     const waiting = resolvers.get(type)
-    if (waiting && waiting.length > 0) waiting.shift()!(msg)
+    if (!waiting) return
+    const idx = waiting.findIndex(w => !w.match || w.match(msg))
+    if (idx === -1) return
+    const [entry] = waiting.splice(idx, 1)
+    entry.resolve(msg)
 }
 
-export function waitFor(type: string): Promise<any> {
+/** Resolve with the next `type` message (optionally the next one passing `match`). */
+export function waitFor(type: string, match?: (msg: any) => boolean): Promise<any> {
     return new Promise(resolve => {
         const existing = resolvers.get(type) ?? []
-        resolvers.set(type, [...existing, resolve])
+        resolvers.set(type, [...existing, { match, resolve }])
     })
 }
 
 export function resetState() {
     device = null
+    sendTransport?.close()
+    recvTransport?.close()
     sendTransport = null
     recvTransport = null
     e2eeWorker?.terminate()
     e2eeWorker = null
+    e2eeListener = null
     producers.clear()
     resolvers.clear()
 }
@@ -99,17 +143,17 @@ export function setupTransport(
 ): Transport {
     if (!device) throw new Error("Device not initialized")
 
+    const options = {
+        id: message.id, iceParameters: message.iceParameters,
+        iceCandidates: message.iceCandidates, dtlsParameters: message.dtlsParameters,
+        iceServers: message.iceServers,
+        // The older Chrome API must be enabled when the connection is created
+        additionalSettings: hasScriptTransform ? {} : { encodedInsertableStreams: true },
+    } as any
+
     const transport = message.direction === "send"
-        ? device.createSendTransport({
-            id: message.id, iceParameters: message.iceParameters,
-            iceCandidates: message.iceCandidates, dtlsParameters: message.dtlsParameters,
-            iceServers: message.iceServers,
-        })
-        : device.createRecvTransport({
-            id: message.id, iceParameters: message.iceParameters,
-            iceCandidates: message.iceCandidates, dtlsParameters: message.dtlsParameters,
-            iceServers: message.iceServers,
-        })
+        ? device.createSendTransport(options)
+        : device.createRecvTransport(options)
 
     transport.on("connect", ({ dtlsParameters }, callback, errback) => {
         try { sendFn({ type: "connect-transport", transportId: transport.id, dtlsParameters }); callback() }
@@ -119,22 +163,11 @@ export function setupTransport(
     if (message.direction === "send") {
         transport.on("produce", ({ kind, rtpParameters }, callback, errback) => {
             try {
+                const created = waitFor("produce-created")
                 sendFn({ type: "produce", roomId, kind, rtpParameters })
-                waitFor("produce-created").then(msg => callback({ id: msg.producerId }))
+                created.then(msg => callback({ id: msg.producerId }))
             } catch (err) { errback(err as Error) }
         })
-
-        const originalProduce = transport.produce.bind(transport) as
-            <A extends AppData = AppData>(o?: ProducerOptions<A>) => Promise<Producer<A>>
-
-        transport.produce = async function <A extends AppData = AppData>(o?: ProducerOptions<A>) {
-            const producer = await originalProduce(o)
-            producers.set((producer.track as MediaStreamTrack).kind, producer)
-            const sender = (producer as any)._rtpSender as RTCRtpSender | undefined
-            if (sender) attachSenderTransform(sender)
-            return producer
-        }
-
         sendTransport = transport
     } else {
         recvTransport = transport
@@ -143,28 +176,33 @@ export function setupTransport(
     return transport
 }
 
-// ─── Produce full stream ───────────────────────────────────────────────────
-export async function produceStream(stream: MediaStream) {
+// ─── Produce ──────────────────────────────────────────────────────────────
+async function produceOne(track: MediaStreamTrack) {
     if (!sendTransport) throw new Error("No send transport")
-    const vt = stream.getVideoTracks()[0]
-    const at = stream.getAudioTracks()[0]
-    if (vt) await sendTransport.produce({ track: vt })
-    if (at) await sendTransport.produce({ track: at })
+    const producer = await sendTransport.produce({
+        track,
+        onRtpSender: (sender) => attachTransform(sender, "encrypt"),
+    })
+    producers.set(track.kind, producer)
+    return producer
 }
 
-// ─── Produce single track (mid-meeting enable) ────────────────────────────
-// Called when a user joins without permissions and later grants them,
-// or when adding a track type that wasn't produced initially.
+export async function produceStream(stream: MediaStream) {
+    const vt = stream.getVideoTracks()[0]
+    const at = stream.getAudioTracks()[0]
+    if (vt) await produceOne(vt)
+    if (at) await produceOne(at)
+}
+
+// Called when a track type that wasn't produced initially becomes available.
 export async function produceTrack(track: MediaStreamTrack) {
-    if (!sendTransport) throw new Error("No send transport")
     const existing = producers.get(track.kind)
     if (existing) {
-        // Already have a producer for this kind — just replace the track
         await existing.replaceTrack({ track })
         existing.resume()
         return
     }
-    await sendTransport.produce({ track })
+    await produceOne(track)
 }
 
 // ─── Consume ──────────────────────────────────────────────────────────────
@@ -175,17 +213,15 @@ export async function consumeProducer(
 ): Promise<Consumer> {
     if (!device || !recvTransport) throw new Error("Not ready to consume")
 
+    const created = waitFor("consumer-created", m => m.producerId === producerId)
     sendFn({ type: "consume", roomId, producerId, rtpCapabilities: device.rtpCapabilities })
-
-    const msg = await waitFor("consumer-created")
+    const msg = await created
 
     const consumer = await recvTransport.consume({
         id: msg.consumerId, producerId: msg.producerId,
         kind: msg.kind, rtpParameters: msg.rtpParameters,
+        onRtpReceiver: (receiver) => attachTransform(receiver, "decrypt"),
     })
-
-    const receiver = (consumer as any)._rtpReceiver
-    if (receiver) attachReceiverTransform(receiver)
 
     await consumer.resume()
     return consumer

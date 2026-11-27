@@ -39,22 +39,24 @@ npm run build     # tsc -b && vite build → dist/
 npm run lint      # eslint .
 npm run preview
 ```
-No test suite exists yet. Don't claim tests passed; state exactly what you ran. Config: `.env` (gitignored; copy `.env.example`) with `VITE_BACKEND_HOST=host:port` — no scheme.
+No test suite exists yet. Don't claim tests passed; state exactly what you ran. Config is optional: everything is same-origin through the Vite dev proxy (`vite.config.ts`); see `.env.example` (`VITE_BACKEND_URL`, `VITE_AUTH_URL`, `BACKEND_PROXY_TARGET`, `AUTH_PROXY_TARGET`, `VITE_ALLOW_DEV_LOGIN`). Dev login: username containing `admin` + password equal to the username.
 
 ## Layout
 
 | Path | Role |
 |---|---|
-| `src/main.tsx`, `App.tsx` | Bootstrap and routes (`/`, `/room/:roomId`) |
+| `src/main.tsx`, `App.tsx` | Bootstrap and routes (`/login`, `/`, `/room/:roomId`; the last two are protected) |
+| `src/pages/LoginPage` | Sign in / create account |
 | `src/pages/LandingPage` | Create/join room entry |
 | `src/pages/MeetingPage` | Lobby + meeting orchestration (large; refactor planned) |
-| `src/components/` | `ControlBar`, `DeviceSelector`, `LocalVideo`, `ParticipantsPanel`, `Toast`, `VideoTile` |
-| `src/context/UserContext.tsx` | Display name (localStorage) |
+| `src/components/` | `ControlBar`, `DeviceSelector`, `LocalVideo`, `ParticipantsPanel`, `ProtectedRoute`, `Toast`, `VideoTile` |
+| `src/context/` | `AuthContext` (session, in-memory token, dev admin login), `UserContext` (display name) |
+| `src/lib/authApi.ts`, `config.ts` | Auth-service client; same-origin URL resolution |
 | `src/lib/socket.ts` | Socket.IO client wrapper (`connect`, `on`, `send`; `waitFor` lives in `mediasoupClient.ts`) |
-| `src/lib/mediasoupClient.ts` | Device, transports, produce/consume, E2EE worker setup |
-| `src/lib/crypto.ts`, `keyExchange.ts` | WebCrypto: AES-GCM room key, ECDH P-256 key wrapping |
+| `src/lib/mediasoupClient.ts` | Device, transports, produce/consume, E2EE worker setup (`onRtpSender`/`onRtpReceiver`) |
+| `src/lib/crypto.ts`, `keyExchange.ts` | WebCrypto: AES-GCM room key, security-code fingerprint, ECDH P-256 key wrapping |
 | `src/types.ts` | Mirror of Connect-Backend's signaling types — **not owned here** |
-| `public/e2eeWorker.js` | Encoded-transform worker that encrypts/decrypts frames |
+| `public/e2eeWorker.js` | Encoded-transform worker that encrypts/decrypts frames (fail closed) |
 
 ## Contracts
 
@@ -75,4 +77,4 @@ No test suite exists yet. Don't claim tests passed; state exactly what you ran. 
 
 ## Known gaps (don't assume these exist)
 
-No auth UI; no chat; no screen share; no host controls or room password; E2EE worker fails open and public keys are unauthenticated; no tests; no Docker/Nginx. See [gap-analysis.md](./specs/gap-analysis.md).
+Email/password login only (no Google, verify-email or reset UI); the `admin*` dev login is a front-end shortcut; the backend does not verify tokens; no chat; no screen share; no host controls or room password; E2EE has no key rotation and relies on a manual security-code check against a malicious server; no tests; no Docker/Nginx. See [gap-analysis.md](./specs/gap-analysis.md).

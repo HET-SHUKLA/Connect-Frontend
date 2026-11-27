@@ -1,44 +1,25 @@
 import { useState, useRef, useEffect, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useUser } from '../../context/UserContext'
-import { Plus, LogIn, ArrowRight, Lock } from 'lucide-react'
+import { useAuth } from '../../context/AuthContext'
+import { Plus, LogIn, ArrowRight, Lock, LogOut } from 'lucide-react'
 import './LandingPage.css'
 
-const BACKEND_HOST = import.meta.env.VITE_BACKEND_HOST ?? '192.168.31.130:8080'
-const API = `http://${BACKEND_HOST}/api`
+import { API_URL as API } from '../../lib/config'
 
 const CODE_LEN = 6
 
 export default function LandingPage() {
   const navigate = useNavigate()
-  const { name, setName } = useUser()
+  const { user, logout } = useAuth()
+  const name = user?.displayName ?? ''
 
-  const [view, setView] = useState<'home' | 'join' | 'name'>('home')
-  const [nameInput, setNameInput] = useState(name)
-  const [pendingAction, setPendingAction] = useState<'create' | 'join' | null>(null)
+  const [view, setView] = useState<'home' | 'join'>('home')
   const [code, setCode] = useState(Array(CODE_LEN).fill(''))
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const codeRefs = useRef<(HTMLInputElement | null)[]>([])
 
   useEffect(() => { if (view === 'home') setError('') }, [view])
-
-  function requireName(action: 'create' | 'join') {
-    if (name.trim()) {
-      action === 'create' ? doCreate() : setView('join')
-    } else {
-      setPendingAction(action)
-      setView('name')
-    }
-  }
-
-  async function submitName() {
-    const trimmed = nameInput.trim()
-    if (!trimmed) return
-    setName(trimmed)
-    if (pendingAction === 'create') doCreate()
-    else { setPendingAction(null); setView('join') }
-  }
 
   async function doCreate() {
     setLoading(true); setError('')
@@ -107,6 +88,9 @@ export default function LandingPage() {
           <div className="landing__logo"><Lock size={20} /></div>
           <span className="landing__wordmark">Connect</span>
         </div>
+        <button className="landing__link landing__signout" onClick={() => void logout()}>
+          <LogOut size={13} /> Signed in as {name} · Sign out
+        </button>
 
         <div className="landing__hero">
           <h1 className="landing__greeting">
@@ -119,30 +103,14 @@ export default function LandingPage() {
           {view === 'home' && (
             <div className="landing__actions">
               <button className="landing__btn landing__btn--primary"
-                onClick={() => requireName('create')} disabled={loading}>
+                onClick={doCreate} disabled={loading}>
                 <Plus size={18} /> New Meeting
               </button>
               <div className="landing__or"><span>or</span></div>
               <button className="landing__btn landing__btn--secondary"
-                onClick={() => requireName('join')} disabled={loading}>
+                onClick={() => setView('join')} disabled={loading}>
                 <LogIn size={18} /> Join with Code
               </button>
-            </div>
-          )}
-
-          {view === 'name' && (
-            <div className="landing__form">
-              <p className="landing__form-label">What should we call you?</p>
-              <input className="landing__input" autoFocus placeholder="Your name"
-                value={nameInput} onChange={e => setNameInput(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && submitName()} maxLength={32} />
-              <div className="landing__form-row">
-                <button className="landing__link" onClick={() => setView('home')}>← Back</button>
-                <button className="landing__btn landing__btn--primary landing__btn--sm"
-                  onClick={submitName} disabled={!nameInput.trim()}>
-                  Continue <ArrowRight size={15} />
-                </button>
-              </div>
             </div>
           )}
 

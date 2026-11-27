@@ -1,0 +1,13 @@
+.login__form { display: flex; flex-direction: column; gap: 16px; animation: fadeInScale 0.3s both; }
+.login__field { display: flex; flex-direction: column; gap: 8px; }
+.login__password { position: relative; }
+.login__password .landing__input { padding-right: 44px; }
+.login__eye {
+  position: absolute; top: 50%; right: 8px; transform: translateY(-50%);
+  width: 32px; height: 32px; display: flex; align-items: center; justify-content: center;
+  color: var(--text-muted); border-radius: var(--r-md);
+}
+.login__eye:hover { color: var(--text-primary); }
+.login__switch { text-align: center; font-size: 13px; color: var(--text-secondary); }
+.login__switch-btn { color: var(--accent); font-weight: 600; }
+.login__switch-btn:hover { color: var(--accent-dark); }

@@ -1,10 +1,10 @@
 # 04 — Backend Contract (consumed by Connect-Frontend)
 
-Connect-Backend **owns** this contract; this file is the frontend's mirror so you can work without the backend repo. The TypeScript copy is `src/types.ts` — keep it identical in meaning to the backend's `src/types.ts`. If you see drift between the two, the backend is the source of truth: ask the owner before "fixing" it on one side. Last verified 2026-11-01.
+Connect-Backend **owns** this contract; this file is the frontend's mirror so you can work without the backend repo. The TypeScript copy is `src/types.ts` — keep it identical in meaning to the backend's `src/types.ts`. If you see drift between the two, the backend is the source of truth: ask the owner before "fixing" it on one side. Last verified 2026-11-01 (after the push-based key exchange revision).
 
 ## Base URL
 
-`VITE_BACKEND_HOST` = `host:port` (no scheme). REST: `http://<host>/api`. Socket.IO: `http://<host>` (default path `/socket.io`). (Production must be `https`.)
+By default the app talks to **its own origin** (`window.location.origin`): REST at `/api`, Socket.IO at `/socket.io`. In development the Vite proxy forwards those to Connect-Backend (`BACKEND_PROXY_TARGET`, default `http://localhost:8080`), so the page stays on HTTPS (needed for camera and WebCrypto off localhost, and it avoids mixed-content/CORS). For a separately hosted backend set `VITE_BACKEND_URL=https://…`. Resolution lives in `src/lib/config.ts` (`API_URL`, `SIGNALING_URL`).
 
 ## REST
 
@@ -13,34 +13,39 @@ Connect-Backend **owns** this contract; this file is the frontend's mirror so yo
 | POST | `/api/rooms` | `{ roomId }` | 6-char code from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789`; no auth yet |
 | GET | `/api/rooms/:roomId` | `{ roomId }` or `404 { error }` | Used to validate a code before navigating |
 | GET | `/api/turn-credentials` | `{ iceServers }` | ICE servers (static env today) |
-| POST | `/api/keys/:peerId` | `{ ok: true }` | Body `{ publicKey }` (base64 ECDH P-256); in-memory registry |
-| GET | `/api/keys/:peerId` | `{ publicKey }` or `404` | Public key of a peer |
 
-Planned changes (not yet in backend): `/api/v1` prefix, `Authorization: Bearer <jwt>` on room endpoints, room password, host controls.
+The former `/api/keys/:peerId` public-key registry no longer exists: public keys travel in `join-room` / `peer-joined`.
+
+Planned changes (not yet in backend): `/api/v1` prefix, `Authorization: Bearer <token>` on room endpoints, room password, host controls.
 
 ## Socket.IO — each message is an event named after its `type`, payload is the JSON message (`socket.emit(msg.type, msg)`)
 
+`PeerInfo = { peerId, name, publicKey, micOn, camOn }`
+
 | Dir | `type` | Payload | Notes |
 |---|---|---|---|
-| C→S | `join-room` | `roomId` | Unknown room ⇒ `join-error`, then the server disconnects |
-| S→C | `joined-room` | `peerId` | |
+| C→S | `join-room` | `roomId, name, publicKey` | `publicKey` = base64 ECDH P-256 public key. Unknown room / invalid key ⇒ `join-error`, then the server disconnects |
+| S→C | `joined-room` | `peerId, peers: PeerInfo[]` | Everyone already in the room. **Empty ⇒ you are first: generate the room key** |
+| S→C | `peer-joined` | `peer: PeerInfo` | A newcomer; peers holding the room key must send it (`key-exchange`) |
 | S→C | `router-rtp-capabilities` | `rtpCapabilities` | Load mediasoup `Device` |
-| C→S | `create-transport` | `roomId, direction: "send"\|"receive"` | |
-| S→C | `transport-created` | `id, iceParameters, iceCandidates, dtlsParameters, direction, iceServers` | |
-| C→S | `connect-transport` | `transportId, dtlsParameters` | |
+| C→S | `create-transport` | `roomId, direction: "send"\|"receive"` | One per direction |
+| S→C | `transport-created` | `id, iceParameters, iceCandidates, dtlsParameters, direction, iceServers` | Match by `direction` |
+| C→S | `connect-transport` | `transportId, dtlsParameters` | Only your own transports |
 | C→S | `produce` | `roomId, kind, rtpParameters` | Needs send transport |
 | S→C | `produce-created` | `producerId` | |
 | S→C | `new-producer` | `producerId, peerId` | Also replayed for existing producers on join |
 | C→S | `consume` | `roomId, producerId, rtpCapabilities` | |
-| S→C | `consumer-created` | `consumerId, producerId, kind, rtpParameters` | |
-| C→S | `request-key` | — | Ask existing peers for the room key |
-| S→C | `key-requested` | `peerId` | Someone wants the key — respond with `key-exchange` |
-| C→S | `key-exchange` | `targetPeerId, encryptedRoomKey` | Relayed opaquely |
-| S→C | `key-exchange-received` | `fromPeerId, encryptedRoomKey` | |
+| S→C | `consumer-created` | `consumerId, producerId, kind, rtpParameters` | Match by `producerId` (several consumes can be in flight) |
+| C→S | `media-state` | `micOn, camOn` | Send after producing and on every toggle |
+| S→C | `peer-media-state` | `peerId, micOn, camOn` | Drives the remote tiles' muted / camera-off indicators |
+| C→S | `key-exchange` | `targetPeerId, encryptedRoomKey` | Relayed opaquely, ≤ 1024 chars |
+| S→C | `key-exchange-received` | `fromPeerId, encryptedRoomKey` | Unwrap with the sender's public key from your own peer list |
 | S→C | `peer-left` | `peerId` | |
-| S→C | `join-error` | `reason` | Unknown room; the server then disconnects the socket |
+| S→C | `join-error` | `reason` | The server then disconnects the socket |
 
-Heartbeat is handled by Socket.IO. Auto-reconnect is disabled in the client (a reconnect would be a new peer without room state); the only error message is `join-error`.
+Removed: `request-key`, `key-requested`.
+
+Heartbeat is handled by Socket.IO. Auto-reconnect is disabled in the client (a reconnect would be a new peer without room state).
 
 ## Frontend obligations
 

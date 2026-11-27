@@ -1,8 +1,9 @@
 .control-bar {
   position: absolute;
   bottom: 20px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 0;
+  right: 0;
+  margin-inline: auto; /* not translateX: the entrance animation owns transform */
   width: min(800px, calc(100vw - 24px));
   display: flex;
   align-items: center;

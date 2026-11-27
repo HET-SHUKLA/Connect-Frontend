@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './VideoTile.css'
 
 interface VideoTileProps {
@@ -7,6 +7,8 @@ interface VideoTileProps {
   isMuted?: boolean
   isVideoOff?: boolean
   isAnimatingIn?: boolean
+  /** Audio output device id (where the browser supports setSinkId) */
+  sinkId?: string
   /** Called when user locally mutes/hides this participant */
   onLocalMute?: (kind: 'audio' | 'video', muted: boolean) => void
 }
@@ -27,7 +29,7 @@ function getAvatarColor(name: string): string {
 }
 
 export default function VideoTile({
-  stream, name, isMuted, isVideoOff, isAnimatingIn, onLocalMute
+  stream, name, isMuted, isVideoOff, isAnimatingIn, sinkId, onLocalMute
 }: VideoTileProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const [audioLevel, setAudioLevel] = useState(0)
@@ -43,6 +45,11 @@ export default function VideoTile({
   useEffect(() => {
     if (videoRef.current) videoRef.current.srcObject = stream
   }, [stream])
+
+  useEffect(() => {
+    const el = videoRef.current as (HTMLVideoElement & { setSinkId?: (id: string) => Promise<void> }) | null
+    if (el?.setSinkId && sinkId) el.setSinkId(sinkId).catch(() => { /* unsupported device */ })
+  }, [sinkId])
 
   // Audio level analyser for speaking wave
   useEffect(() => {

@@ -78,7 +78,7 @@ export default function ControlBar({
   )
 }
 
-function CtrlBtn({ active, danger, onClick, icon, label, badge }: {
+function CtrlBtn({ danger, onClick, icon, label, badge }: {
   active: boolean; danger?: boolean; onClick: () => void
   icon: React.ReactNode; label: string; badge?: number
 }) {

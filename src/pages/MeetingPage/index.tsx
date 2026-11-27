@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { Mic, MicOff, Video, VideoOff, Wifi, Lock, AlertCircle } from 'lucide-react'
 import { useUser } from '../../context/UserContext'
+import { SIGNALING_URL } from '../../lib/config'
 
 import { connect, on, send, disconnect } from '../../lib/socket'
 import {
-  initDevice, setupTransport, produceStream,
-  consumeProducer, waitFor, initE2eeWorker,
+  initDevice, setupTransport, produceStream, produceTrack,
+  consumeProducer, waitFor, initE2eeWorker, onE2eeEvent, isE2eeSupported,
   toggleMic, toggleCamera, resetState,
 } from '../../lib/mediasoupClient'
 import {
@@ -14,24 +15,38 @@ import {
   importPublicKey, deriveSharedKey,
   encryptRoomKey, decryptRoomKey,
 } from '../../lib/keyExchange'
-import { generateRoomKey } from '../../lib/crypto'
+import { generateRoomKey, keyFingerprint } from '../../lib/crypto'
+import type { PeerInfo } from '../../types'
 
 import ControlBar from '../../components/ControlBar'
 import VideoTile from '../../components/VideoTile'
 import LocalVideo from '../../components/LocalVideo'
+import DeviceSelector, { type DeviceChoices } from '../../components/DeviceSelector'
 import ParticipantsPanel, { type Participant } from '../../components/ParticipantsPanel'
 import Toast, { useToasts } from '../../components/Toast'
 import './MeetingPage.css'
 
-const BACKEND_HOST = import.meta.env.VITE_BACKEND_HOST ?? '192.168.31.130:8080'
-const API = `http://${BACKEND_HOST}/api`
-const WS  = `http://${BACKEND_HOST}`
-
 type Phase = 'lobby' | 'connecting' | 'connected' | 'error'
 
-interface RemoteStream {
-  peerId: string
-  stream: MediaStream
+const KEY_WAIT_MS = 15000
+
+const MEDIA_CONSTRAINTS: MediaStreamConstraints = {
+  video: { width: { ideal: 1280 }, height: { ideal: 720 } },
+  audio: { echoCancellation: true, noiseSuppression: true },
+}
+
+// Camera/mic can be missing or denied: fall back so the user can still join and listen
+async function getLocalStream(): Promise<MediaStream | null> {
+  if (!navigator.mediaDevices) return null
+  const attempts: MediaStreamConstraints[] = [
+    MEDIA_CONSTRAINTS,
+    { audio: MEDIA_CONSTRAINTS.audio },
+    { video: MEDIA_CONSTRAINTS.video },
+  ]
+  for (const constraints of attempts) {
+    try { return await navigator.mediaDevices.getUserMedia(constraints) } catch { /* try the next one */ }
+  }
+  return null
 }
 
 export default function MeetingPage() {
@@ -49,50 +64,62 @@ export default function MeetingPage() {
   const previewStreamRef = useRef<MediaStream | null>(null)
   const [previewMic, setPreviewMic] = useState(true)
   const [previewCam, setPreviewCam] = useState(true)
-  const [permissionError, setPermissionError] = useState(false)
+  const [permissionError, setPermissionError] = useState('')
 
   // ── Meeting state ────────────────────────────────────────────────
   const localStreamRef = useRef<MediaStream | null>(null)
-  const [remoteStreams, setRemoteStreams] = useState<RemoteStream[]>([])
-  const remoteStreamsMap = useRef<Map<string, MediaStream>>(new Map())
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null)
+  const remoteStreamsRef = useRef<Map<string, MediaStream>>(new Map())
+  const [remoteStreams, setRemoteStreams] = useState<Map<string, MediaStream>>(new Map())
+  const emptyStream = useMemo(() => new MediaStream(), [])
   const [micOn, setMicOn] = useState(true)
   const [camOn, setCamOn] = useState(true)
   const [e2eeActive, setE2eeActive] = useState(false)
+  const [securityCode, setSecurityCode] = useState('')
   const [showParticipants, setShowParticipants] = useState(false)
-  const [remotePeerNames] = useState<Map<string, string>>(new Map())
+  const [showSettings, setShowSettings] = useState(false)
+  const [deviceChoices, setDeviceChoices] = useState<DeviceChoices>({
+    audioInput: '', videoInput: '', audioOutput: 'default',
+  })
+
+  // Everyone else in the room, kept in a ref for socket handlers + mirrored to state
+  const peersRef = useRef<Map<string, PeerInfo>>(new Map())
+  const [peerList, setPeerList] = useState<PeerInfo[]>([])
+  const syncPeers = useCallback(() => setPeerList(Array.from(peersRef.current.values())), [])
 
   // ── E2EE internals ───────────────────────────────────────────────
   const pendingProducers = useRef<Array<{ producerId: string; peerId: string }>>([])
   const isReady = useRef(false)
   const myPeerId = useRef('')
+  const [myId, setMyId] = useState('')
   const keyPair = useRef<CryptoKeyPair | null>(null)
   const roomKey = useRef<CryptoKey | null>(null)
+  // Peers that joined before we held the room key; they get it as soon as we do
+  const pendingKeyRecipients = useRef<Set<string>>(new Set())
+  const keyWaiter = useRef<{ resolve: () => void; reject: (e: Error) => void } | null>(null)
+  const warnedDrops = useRef<Set<string>>(new Set())
 
   // ── Toasts ───────────────────────────────────────────────────────
   const { toasts, addToast, removeToast } = useToasts()
 
   // ── Participants ─────────────────────────────────────────────────
   const participants: Participant[] = [
-    { peerId: myPeerId.current || 'me', name: name || 'You', isLocal: true, isMuted: !micOn, isVideoOff: !camOn },
-    ...remoteStreams.map(rs => ({
-      peerId: rs.peerId,
-      name: remotePeerNames.get(rs.peerId) ?? rs.peerId.slice(0, 8),
-      isMuted: false,
-      isVideoOff: false,
+    { peerId: myId || 'me', name: name || 'You', isLocal: true, isMuted: !micOn, isVideoOff: !camOn },
+    ...peerList.map(p => ({
+      peerId: p.peerId, name: p.name, isMuted: !p.micOn, isVideoOff: !p.camOn,
     })),
   ]
 
   // ── Cleanup on unmount (e.g. browser back button) ────────────────
-  // This is essential: if the component unmounts for any reason other than
-  // handleLeave() (e.g. browser back, or a hard navigate), we still close
-  // the WS and reset mediasoup state so the server removes the peer
-  // and the next session starts completely clean.
+  // If the component unmounts for any reason other than handleLeave(), we
+  // still close the socket and reset mediasoup state so the server removes
+  // the peer and the next session starts clean.
   useEffect(() => {
     return () => {
       localStreamRef.current?.getTracks().forEach(t => t.stop())
       previewStreamRef.current?.getTracks().forEach(t => t.stop())
-      disconnect()   // closes WebSocket + clears socket handlers Map
-      resetState()   // clears mediasoup device/transports/resolvers
+      disconnect()
+      resetState()
     }
   }, [])
 
@@ -104,13 +131,17 @@ export default function MeetingPage() {
     let cancelled = false
 
     async function startPreview() {
+      if (!navigator.mediaDevices) {
+        setPermissionError('Camera and microphone need a secure (HTTPS) connection.')
+        return
+      }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true })
         if (cancelled) { stream.getTracks().forEach(t => t.stop()); return }
         previewStreamRef.current = stream
         if (previewVideoRef.current) previewVideoRef.current.srcObject = stream
       } catch {
-        if (!cancelled) setPermissionError(true)
+        if (!cancelled) setPermissionError('Camera or microphone access was denied. You can still join and listen.')
       }
     }
 
@@ -139,10 +170,76 @@ export default function MeetingPage() {
   }
 
   // ═══════════════════════════════════════════════════════════════════
+  // ROOM KEY
+  // ═══════════════════════════════════════════════════════════════════
+  // The first peer in a room (decided by the server) generates the key. Every
+  // peer that holds the key wraps it for each newcomer with an ECDH-derived
+  // key and sends it through the server, which only relays opaque bytes.
+
+  async function sendRoomKeyToPeer(peer: PeerInfo) {
+    const key = roomKey.current
+    const pair = keyPair.current
+    if (!key || !pair) return
+    try {
+      const theirKey = await importPublicKey(peer.publicKey)
+      const shared = await deriveSharedKey(pair.privateKey, theirKey)
+      const encrypted = await encryptRoomKey(shared, key)
+      send({ type: 'key-exchange', targetPeerId: peer.peerId, encryptedRoomKey: encrypted })
+    } catch (err) {
+      console.error('[sendRoomKeyToPeer]', err)
+    }
+  }
+
+  async function adoptRoomKey(key: CryptoKey) {
+    roomKey.current = key
+    const waiting = keyWaiter.current
+    keyWaiter.current = null
+    waiting?.resolve()
+    // Hand the key to everyone who joined before we had it
+    for (const peerId of pendingKeyRecipients.current) {
+      const peer = peersRef.current.get(peerId)
+      if (peer) await sendRoomKeyToPeer(peer)
+    }
+    pendingKeyRecipients.current.clear()
+  }
+
+  function waitForRoomKey(): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      keyWaiter.current = { resolve, reject }
+      setTimeout(() => {
+        if (keyWaiter.current?.resolve === resolve) {
+          keyWaiter.current = null
+          reject(new Error('No participant shared the encryption key. Please try joining again.'))
+        }
+      }, KEY_WAIT_MS)
+    })
+  }
+
+  async function handleKeyExchange(fromPeerId: string, encryptedRoomKey: string) {
+    if (roomKey.current || !keyPair.current) return // first valid key wins
+    const sender = peersRef.current.get(fromPeerId)
+    if (!sender) return
+    try {
+      const senderPub = await importPublicKey(sender.publicKey)
+      const shared = await deriveSharedKey(keyPair.current.privateKey, senderPub)
+      const key = await decryptRoomKey(shared, encryptedRoomKey)
+      if (!roomKey.current) await adoptRoomKey(key)
+    } catch (err) {
+      console.error('[handleKeyExchange] ignoring unusable key', err)
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════════
   // JOIN
   // ═══════════════════════════════════════════════════════════════════
   async function joinRoom() {
     if (!roomId) return
+    if (!isE2eeSupported()) {
+      setErrorMsg('This browser cannot encrypt calls end-to-end. Use a recent Chrome, Edge, Safari or Firefox over HTTPS.')
+      setPhase('error')
+      return
+    }
+
     setPhase('connecting')
     setMicOn(previewMic)
     setCamOn(previewCam)
@@ -153,87 +250,128 @@ export default function MeetingPage() {
 
     try {
       keyPair.current = await generateKeyPair()
+      const publicKey = await exportPublicKey(keyPair.current.publicKey)
 
       setStatusMsg('Connecting…')
-      await connect(WS)
+      await connect(SIGNALING_URL)
 
-      // Register persistent socket handlers BEFORE creating waitFor promises,
-      // and BEFORE sending join-room. This ordering matters to avoid races.
-      on('new-producer', (msg) => handleNewProducer(msg.producerId, msg.peerId))
-      on('peer-left', (msg) => {
-        const peerName = remotePeerNames.get(msg.peerId) ?? msg.peerId.slice(0, 8)
-        addToast(`${peerName} left the meeting`, 'leave')
-        remoteStreamsMap.current.delete(msg.peerId)
-        setRemoteStreams(
-          Array.from(remoteStreamsMap.current.entries())
-            .map(([peerId, stream]) => ({ peerId, stream }))
-        )
+      // Register persistent handlers BEFORE joining so no message is missed.
+      on('new-producer', (msg) => { void handleNewProducer(msg.producerId, msg.peerId) })
+      on('peer-joined', (msg) => {
+        const peer: PeerInfo = msg.peer
+        peersRef.current.set(peer.peerId, peer)
+        syncPeers()
+        addToast(`${peer.name} joined the meeting`, 'join')
+        if (roomKey.current) void sendRoomKeyToPeer(peer)
+        else pendingKeyRecipients.current.add(peer.peerId)
       })
-      on('key-requested', async (msg) => { await sendRoomKeyToPeer(msg.peerId) })
+      on('peer-left', (msg) => {
+        const peer = peersRef.current.get(msg.peerId)
+        if (peer) addToast(`${peer.name} left the meeting`, 'leave')
+        peersRef.current.delete(msg.peerId)
+        pendingKeyRecipients.current.delete(msg.peerId)
+        remoteStreamsRef.current.delete(msg.peerId)
+        setRemoteStreams(new Map(remoteStreamsRef.current))
+        syncPeers()
+        // Everyone who could have sent us the key is gone: start a fresh one
+        if (!roomKey.current && keyWaiter.current && peersRef.current.size === 0) {
+          void generateRoomKey().then(adoptRoomKey)
+        }
+      })
+      on('peer-media-state', (msg) => {
+        const peer = peersRef.current.get(msg.peerId)
+        if (!peer) return
+        peersRef.current.set(msg.peerId, { ...peer, micOn: msg.micOn, camOn: msg.camOn })
+        syncPeers()
+      })
+      on('key-exchange-received', (msg) => { void handleKeyExchange(msg.fromPeerId, msg.encryptedRoomKey) })
 
       // Create waitFor promises BEFORE sending join-room.
-      // If the server sends joined-room or router-rtp-capabilities very quickly,
-      // the resolvers are already in the queue and won't be missed.
       const joinedPromise       = waitFor('joined-room')
       const capabilitiesPromise = waitFor('router-rtp-capabilities')
       const joinErrorPromise    = waitFor('join-error').then(m => { throw new Error(m.reason) })
 
-      send({ type: 'join-room', roomId })
+      send({ type: 'join-room', roomId, name: name || 'Guest', publicKey })
 
       const joinedMsg = await Promise.race([joinedPromise, joinErrorPromise])
       myPeerId.current = joinedMsg.peerId
+      setMyId(joinedMsg.peerId)
+      for (const peer of joinedMsg.peers as PeerInfo[]) peersRef.current.set(peer.peerId, peer)
+      syncPeers()
 
-      // Register public key with the REST API
-      const publicKeyBase64 = await exportPublicKey(keyPair.current.publicKey)
-      await fetch(`${API}/keys/${myPeerId.current}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ publicKey: publicKeyBase64 }),
+      // ── Room key ──
+      setStatusMsg('Securing the call…')
+      if (joinedMsg.peers.length === 0) {
+        await adoptRoomKey(await generateRoomKey())
+      } else {
+        const keyReceived = waitForRoomKey()
+        if (roomKey.current) keyWaiter.current = null
+        else await keyReceived
+      }
+
+      // The worker must hold the key before anything is sent or received
+      await initE2eeWorker(roomKey.current!)
+      onE2eeEvent((e) => {
+        const id = `${e.operation}:${e.reason}`
+        if (warnedDrops.current.has(id)) return
+        warnedDrops.current.add(id)
+        addToast(
+          e.operation === 'decrypt'
+            ? 'Could not decrypt media from a participant — compare the security code'
+            : 'Outgoing media is being blocked: no valid encryption key',
+          'error'
+        )
       })
+      setSecurityCode(await keyFingerprint(roomKey.current!))
+      setE2eeActive(true)
 
       setStatusMsg('Loading device…')
       const capMsg = await capabilitiesPromise
       await initDevice(capMsg.rtpCapabilities)
 
       setStatusMsg('Creating transports…')
+      const sendCreated = waitFor('transport-created', m => m.direction === 'send')
       send({ type: 'create-transport', roomId, direction: 'send' })
-      const sendMsg = await waitFor('transport-created')
-      setupTransport(sendMsg, send, roomId)
+      setupTransport(await sendCreated, send, roomId)
 
+      const recvCreated = waitFor('transport-created', m => m.direction === 'receive')
       send({ type: 'create-transport', roomId, direction: 'receive' })
-      const recvMsg = await waitFor('transport-created')
-      setupTransport(recvMsg, send, roomId)
-
-      setStatusMsg('Exchanging keys…')
-      if (pendingProducers.current.length === 0) {
-        roomKey.current = await generateRoomKey()
-      } else {
-        send({ type: 'request-key' })
-        const keyMsg = await waitFor('key-exchange-received')
-        const senderRes = await fetch(`${API}/keys/${keyMsg.fromPeerId}`)
-        const { publicKey: senderBase64 } = await senderRes.json()
-        const senderPub = await importPublicKey(senderBase64)
-        const shared = await deriveSharedKey(keyPair.current.privateKey, senderPub)
-        roomKey.current = await decryptRoomKey(shared, keyMsg.encryptedRoomKey)
-      }
-
-      initE2eeWorker(roomKey.current!)
-      setE2eeActive(true)
+      setupTransport(await recvCreated, send, roomId)
 
       setStatusMsg('Starting camera…')
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true })
-      stream.getAudioTracks().forEach(t => { t.enabled = previewMic })
-      stream.getVideoTracks().forEach(t => { t.enabled = previewCam })
-      localStreamRef.current = stream
-      await produceStream(stream)
+      const stream = await getLocalStream()
+      let startMic = previewMic
+      let startCam = previewCam
+      if (stream) {
+        const hasAudio = stream.getAudioTracks().length > 0
+        const hasVideo = stream.getVideoTracks().length > 0
+        startMic = hasAudio && previewMic
+        startCam = hasVideo && previewCam
+        stream.getAudioTracks().forEach(t => { t.enabled = startMic })
+        stream.getVideoTracks().forEach(t => { t.enabled = startCam })
+        localStreamRef.current = stream
+        setLocalStream(stream)
+        setDeviceChoices(c => ({
+          ...c,
+          audioInput: stream.getAudioTracks()[0]?.getSettings().deviceId ?? '',
+          videoInput: stream.getVideoTracks()[0]?.getSettings().deviceId ?? '',
+        }))
+        await produceStream(stream)
+      } else {
+        startMic = false
+        startCam = false
+        addToast('No camera or microphone available — you can listen only', 'info')
+      }
+      setMicOn(startMic)
+      setCamOn(startCam)
+      send({ type: 'media-state', micOn: startMic, camOn: startCam })
+      if (!startMic) toggleMic(false)
+      if (!startCam) toggleCamera(false)
 
       // Flush any producers that arrived while we were setting up
       isReady.current = true
       for (const { producerId, peerId } of pendingProducers.current) {
-        if (peerId === myPeerId.current) continue
-        await sendRoomKeyToPeer(peerId)
-        const consumer = await consumeProducer(producerId, roomId, send)
-        addRemoteTrack(peerId, consumer)
+        await consumeFrom(producerId, peerId)
       }
       pendingProducers.current = []
 
@@ -242,44 +380,31 @@ export default function MeetingPage() {
 
     } catch (err: any) {
       console.error('[joinRoom]', err)
+      disconnect()
+      resetState()
       setErrorMsg(err?.message ?? 'Connection failed')
       setPhase('error')
     }
   }
 
   // ── Helpers ──────────────────────────────────────────────────────
-  async function sendRoomKeyToPeer(targetPeerId: string) {
-    if (!roomKey.current || !keyPair.current) return
+  async function consumeFrom(producerId: string, peerId: string) {
     try {
-      const res = await fetch(`${API}/keys/${targetPeerId}`)
-      if (!res.ok) return
-      const { publicKey: base64 } = await res.json()
-      const theirKey = await importPublicKey(base64)
-      const shared   = await deriveSharedKey(keyPair.current.privateKey, theirKey)
-      const encrypted = await encryptRoomKey(shared, roomKey.current)
-      send({ type: 'key-exchange', targetPeerId, encryptedRoomKey: encrypted })
+      const consumer = await consumeProducer(producerId, roomId!, send)
+      addRemoteTrack(peerId, consumer.track)
     } catch (err) {
-      console.error('[sendRoomKeyToPeer]', err)
+      console.error('[consume]', err)
+      addToast('Could not receive a participant\u2019s media', 'error')
     }
   }
 
-  function addRemoteTrack(peerId: string, consumer: any) {
+  function addRemoteTrack(peerId: string, track: MediaStreamTrack) {
     if (peerId === myPeerId.current) return
-    let stream = remoteStreamsMap.current.get(peerId)
-    const isNew = !stream
-    if (!stream) {
-      stream = new MediaStream()
-      remoteStreamsMap.current.set(peerId, stream)
-    }
-    stream.addTrack(consumer.track)
-    setRemoteStreams(
-      Array.from(remoteStreamsMap.current.entries())
-        .map(([p, s]) => ({ peerId: p, stream: s }))
-    )
-    if (isNew) {
-      const displayName = remotePeerNames.get(peerId) ?? peerId.slice(0, 8)
-      addToast(`${displayName} joined the meeting`, 'join')
-    }
+    const previous = remoteStreamsRef.current.get(peerId)
+    // A fresh MediaStream per change makes the <video> re-attach (needed by Safari)
+    const stream = new MediaStream([...(previous?.getTracks() ?? []), track])
+    remoteStreamsRef.current.set(peerId, stream)
+    setRemoteStreams(new Map(remoteStreamsRef.current))
   }
 
   async function handleNewProducer(producerId: string, peerId: string) {
@@ -288,9 +413,7 @@ export default function MeetingPage() {
       pendingProducers.current.push({ producerId, peerId })
       return
     }
-    await sendRoomKeyToPeer(peerId)
-    const consumer = await consumeProducer(producerId, roomId!, send)
-    addRemoteTrack(peerId, consumer)
+    await consumeFrom(producerId, peerId)
   }
 
   // ── Controls ─────────────────────────────────────────────────────
@@ -299,6 +422,7 @@ export default function MeetingPage() {
     toggleMic(next)
     localStreamRef.current?.getAudioTracks().forEach(t => { t.enabled = next })
     setMicOn(next)
+    send({ type: 'media-state', micOn: next, camOn })
   }
 
   function handleToggleCam() {
@@ -306,19 +430,41 @@ export default function MeetingPage() {
     toggleCamera(next)
     localStreamRef.current?.getVideoTracks().forEach(t => { t.enabled = next })
     setCamOn(next)
+    send({ type: 'media-state', micOn, camOn: next })
+  }
+
+  async function switchInput(kind: 'audio' | 'video', deviceId: string) {
+    const fresh = await navigator.mediaDevices.getUserMedia(
+      kind === 'audio' ? { audio: { deviceId: { exact: deviceId } } } : { video: { deviceId: { exact: deviceId } } }
+    )
+    const track = fresh.getTracks()[0]
+    track.enabled = kind === 'audio' ? micOn : camOn
+    await produceTrack(track)
+    const kept = (localStreamRef.current?.getTracks() ?? []).filter(t => t.kind !== kind)
+    localStreamRef.current?.getTracks().filter(t => t.kind === kind).forEach(t => t.stop())
+    const next = new MediaStream([...kept, track])
+    localStreamRef.current = next
+    setLocalStream(next)
+  }
+
+  async function handleDeviceChange(next: DeviceChoices) {
+    const prev = deviceChoices
+    setDeviceChoices(next)
+    try {
+      if (next.audioInput !== prev.audioInput) await switchInput('audio', next.audioInput)
+      if (next.videoInput !== prev.videoInput) await switchInput('video', next.videoInput)
+    } catch (err) {
+      console.error('[handleDeviceChange]', err)
+      addToast('Could not switch that device', 'error')
+      setDeviceChoices(prev)
+    }
   }
 
   function handleLeave() {
-    // Stop all media tracks
     localStreamRef.current?.getTracks().forEach(t => t.stop())
     localStreamRef.current = null
-
-    // Close WebSocket (server removes peer immediately) + clear handlers
-    disconnect()
-
-    // Clear mediasoup device/transports/resolvers so next join is clean
-    resetState()
-
+    disconnect()   // the server removes the peer immediately
+    resetState()   // so the next join starts clean
     navigate('/')
   }
 
@@ -362,7 +508,7 @@ export default function MeetingPage() {
             {permissionError && (
               <div className="lobby__perm-error">
                 <AlertCircle size={16} />
-                Camera or microphone access was denied. Check browser permissions.
+                {permissionError}
               </div>
             )}
           </div>
@@ -421,7 +567,7 @@ export default function MeetingPage() {
   }
 
   // ── CONNECTED ──
-  const tileCount = remoteStreams.length
+  const tileCount = peerList.length
 
   return (
     <div className="meeting">
@@ -440,11 +586,14 @@ export default function MeetingPage() {
           </div>
         )}
 
-        {remoteStreams.map(({ peerId, stream }) => (
+        {peerList.map((peer) => (
           <VideoTile
-            key={peerId}
-            stream={stream}
-            name={remotePeerNames.get(peerId) ?? peerId.slice(0, 8)}
+            key={peer.peerId}
+            stream={remoteStreams.get(peer.peerId) ?? emptyStream}
+            name={peer.name}
+            isMuted={!peer.micOn}
+            isVideoOff={!peer.camOn}
+            sinkId={deviceChoices.audioOutput}
             isAnimatingIn
           />
         ))}
@@ -453,7 +602,7 @@ export default function MeetingPage() {
       {/* Local PiP — bottom right */}
       <div className="meeting__local">
         <LocalVideo
-          stream={localStreamRef.current}
+          stream={localStream}
           name={name || 'You'}
           micOn={micOn}
           camOn={camOn}
@@ -469,15 +618,24 @@ export default function MeetingPage() {
         onToggleMic={handleToggleMic}
         onToggleCam={handleToggleCam}
         onToggleParticipants={() => setShowParticipants(v => !v)}
-        onLeave={handleLeave} onToggleSettings={function (): void {
-          throw new Error('Function not implemented.')
-        } }      />
+        onToggleSettings={() => setShowSettings(v => !v)}
+        onLeave={handleLeave}
+      />
 
       {showParticipants && (
         <ParticipantsPanel
           participants={participants}
           onClose={() => setShowParticipants(false)}
           e2eeActive={e2eeActive}
+          securityCode={securityCode}
+        />
+      )}
+
+      {showSettings && (
+        <DeviceSelector
+          choices={deviceChoices}
+          onChange={handleDeviceChange}
+          onClose={() => setShowSettings(false)}
         />
       )}
     </div>

@@ -11,7 +11,7 @@
 
 1. **Manual mirror + documented contract** (current): `04-backend-contract.md` is the readable contract; owners announce breaking changes. Cheap; drift is only caught at runtime.
 2. **Published npm package** (e.g. `@connect/signaling-types`, from the backend repo or a tiny third repo): single source, versioned. Adds publishing overhead.
-3. **Git dependency / submodule** on the backend repo's `types.ts`: no registry, but couples repos' checkouts and pulls server-only imports (`mediasoup/types`, `ws`).
+3. **Git dependency / submodule** on the backend repo's `types.ts`: no registry, but couples repos' checkouts and pulls server-only imports (`mediasoup/types`, `socket.io`).
 4. **Schema-first** (JSON Schema/Zod schemas exported from the backend): validates at runtime on both sides; larger refactor.
 
 ## Decision

@@ -103,6 +103,7 @@
 .landing__form-row { display:flex;align-items:center;justify-content:space-between; }
 .landing__link { font-size:13px;color:var(--text-secondary);transition:color var(--t-fast); }
 .landing__link:hover { color:var(--text-primary); }
+.landing__signout { display: inline-flex; align-items: center; gap: 6px; margin-top: -16px; }
 .landing__error { font-size:13px;color:var(--danger);text-align:center;animation:fadeIn 0.2s both; }
 .landing__footer { display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-muted); }
 .landing__spinner { display:inline-block;width:16px;height:16px;border:2px solid rgba(0,0,0,0.2);border-top-color:var(--bg-void);border-radius:50%;animation:spin 0.7s linear infinite; }
