@@ -29,6 +29,13 @@ export interface E2eeWorkerEvent {
 
 let e2eeListener: ((e: E2eeWorkerEvent) => void) | null = null
 
+let connectionListener: ((direction: "send" | "receive", state: string) => void) | null = null
+
+/** Be told when a media transport changes state (e.g. "failed" = packets cannot reach the server). */
+export function onConnectionState(cb: typeof connectionListener) {
+    connectionListener = cb
+}
+
 /** Be told when the worker drops frames (no key, bad key, tampering). */
 export function onE2eeEvent(cb: ((e: E2eeWorkerEvent) => void) | null) {
     e2eeListener = cb
@@ -49,7 +56,8 @@ export function initE2eeWorker(roomKey: CryptoKey): Promise<void> {
             const msg = event.data
             if (msg.type === "key-ready") resolve()
             else if (msg.type === "key-error") reject(new Error("Encryption key was rejected"))
-            else if (msg.type === "frame-dropped") e2eeListener?.(msg)
+            else if (msg.type === "frame-dropped") { console.warn("[e2ee] dropped frames", msg); e2eeListener?.(msg) }
+            else if (msg.type === "frame-flow") console.info(`[e2ee] first ${msg.operation} frame processed`)
         }
         exportKey(roomKey)
             .then(rawKey => worker.postMessage({ type: "set-key", rawKey }, [rawKey]))
@@ -154,6 +162,11 @@ export function setupTransport(
     const transport = message.direction === "send"
         ? device.createSendTransport(options)
         : device.createRecvTransport(options)
+
+    transport.on("connectionstatechange", (state) => {
+        console.info(`[media] ${message.direction} transport ${state}`)
+        connectionListener?.(message.direction, state)
+    })
 
     transport.on("connect", ({ dtlsParameters }, callback, errback) => {
         try { sendFn({ type: "connect-transport", transportId: transport.id, dtlsParameters }); callback() }

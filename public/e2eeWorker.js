@@ -15,6 +15,13 @@ const REPORT_INTERVAL_MS = 3000
 
 let roomKey = null
 const dropped = { encrypt: 0, decrypt: 0 }
+const flowing = { encrypt: false, decrypt: false }
+
+function noteFlow(operation) {
+    if (flowing[operation]) return
+    flowing[operation] = true
+    self.postMessage({ type: 'frame-flow', operation })
+}
 const lastReport = { encrypt: 0, decrypt: 0 }
 
 function clearHeaderLength(frame) {
@@ -49,6 +56,7 @@ async function encryptFrame(frame, controller) {
         out.set(ciphertext, headerLength + IV_LENGTH)
         frame.data = out.buffer
         controller.enqueue(frame)
+        noteFlow('encrypt')
     } catch {
         reportDrop('encrypt', 'error')
     }
@@ -75,6 +83,7 @@ async function decryptFrame(frame, controller) {
         out.set(plaintext, headerLength)
         frame.data = out.buffer
         controller.enqueue(frame)
+        noteFlow('decrypt')
     } catch {
         reportDrop('decrypt', 'bad-key-or-tampered')
     }

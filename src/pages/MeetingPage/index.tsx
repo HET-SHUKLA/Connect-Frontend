@@ -7,7 +7,7 @@ import { SIGNALING_URL } from '../../lib/config'
 import { connect, on, send, disconnect } from '../../lib/socket'
 import {
   initDevice, setupTransport, produceStream, produceTrack,
-  consumeProducer, waitFor, initE2eeWorker, onE2eeEvent, isE2eeSupported,
+  consumeProducer, waitFor, initE2eeWorker, onE2eeEvent, onConnectionState, isE2eeSupported,
   toggleMic, toggleCamera, resetState,
 } from '../../lib/mediasoupClient'
 import {
@@ -118,6 +118,7 @@ export default function MeetingPage() {
     return () => {
       localStreamRef.current?.getTracks().forEach(t => t.stop())
       previewStreamRef.current?.getTracks().forEach(t => t.stop())
+      onConnectionState(null)
       disconnect()
       resetState()
     }
@@ -321,6 +322,11 @@ export default function MeetingPage() {
             : 'Outgoing media is being blocked: no valid encryption key',
           'error'
         )
+      })
+      onConnectionState((_direction, state) => {
+        if (state === 'failed') {
+          addToast('Media connection failed. Both devices must be on the same network, with UDP/TCP 40000-49151 reachable on the host.', 'error')
+        }
       })
       setSecurityCode(await keyFingerprint(roomKey.current!))
       setE2eeActive(true)
